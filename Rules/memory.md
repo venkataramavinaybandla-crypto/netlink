@@ -9,16 +9,16 @@
 | 1 | Foundation | DONE (green) | 2026-11-27 |
 | 2 | Network and Route Search | DONE (green) | 2026-11-27 |
 | 3 | Dynamic Fare Engine | DONE (green) | 2026-11-27 |
-| 4 | Booking and Cancellation | NOT STARTED | |
-| 5 | Payments and Travel Passes | NOT STARTED | |
+| 4 | Booking and Cancellation | DONE (green) | 2026-11-27 |
+| 5 | Payments and Travel Passes | DONE (green) | 2026-11-27 |
 | 6 | Persistence and Seed Data | NOT STARTED | |
 | 7 | Console UI, Integration and Polish | NOT STARTED | |
 
 Status values: `NOT STARTED`, `IN PROGRESS`, `DONE (green)`, `PARTIAL (see notes)`.
 
-**Current phase:** 4
-**Last compiling state:** Phase 3 — 57 .java files compile clean with plain `javac -d out`
-**Test status:** 41/41 cases pass (`java -cp out netlink.test.TestRunner`, exit 0); header audit + line-6 package check clean on all 57 files
+**Current phase:** 6
+**Last compiling state:** Phase 5 — 97 .java files compile clean with plain `javac -d out`
+**Test status:** 81/81 cases pass, three consecutive full runs (`java -cp out netlink.test.TestRunner`, exit 0); header audit + line-6 package check clean on all 97 files
 
 ## 2. Locked Decisions (do not revisit without Vinay's approval)
 
@@ -65,6 +65,17 @@ Format: `[Phase N] changed X to Y because Z`
 - [Phase 3] `FareCalculator` also exposes `legFare(Leg, PassengerCategory)` and `fareTotal(Journey, PassengerCategory)` so ranking can price without fabricating a Passenger; `fare(Journey, Passenger)` per spec remains the primary API.
 - [Phase 3] `FareStrategyFactory(boolean registerDefaults)` added: a defaulted factory cannot produce an unregistered mode, and this constructor is the seam that makes that failure path testable.
 - [Phase 3] supersedes the Phase 2 note about replacing the estimator: per the Phase 3 prompt the injected `LegCostEstimator` stays the Dijkstra heuristic (distance) and exact fares are used only for final CHEAPEST ranking. Limitation logged in the completion log.
+- [Phase 5] architecture.json's `PassPayment` was replaced by `PassService implements PassCoverage` in `netlink.payment`, because pass coverage is a pricing decision (FareCalculator hook), not a payment instrument.
+- [Phase 5] `Passenger` was edited to hold a `netlink.payment.WalletAccount` (new constructor with an opening balance); Phase 4's constructors still default to a 0.00 wallet.
+- [Phase 5] `PassType` was rewritten with `durationDays`, `price` and `scope` (empty set = all modes); `getValidityDays`/`isMetroOnly` were removed because nothing referenced them.
+- [Phase 5] `PaymentPort.refund` now declares `ValidationException` so an unknown reference can be reported as the Phase 5 prompt requires.
+- [Phase 5] `PaymentMethod` gained a default `maskedInstrument()` so FAILED transactions carry the same mask as successful ones.
+- [Phase 5] `WalletPayment(Clock)` learns a passenger's wallet from `pay` and refunds through that captured wallet, because `PaymentMethod.refund` receives only the original Transaction (no passenger registry exists until Phase 6).
+- [Phase 4] `netlink.repository` (Repository, InMemoryRepository, TicketRepository) pulled forward from Phase 6 because BookingService must persist tickets; Phase 6 adds file persistence on top, not a replacement.
+- [Phase 4] `PaymentPort` + `StubPaymentPort` stand in for Phase 5's PaymentService; BookingService already depends on the port, so Phase 5 only substitutes the implementation.
+- [Phase 4] `netlink.service.VehicleLookup` + `InMemoryVehicleRegistry` (one vehicle per route by mode) added early because booking needs a vehicle per leg; Phase 6's VehicleService wraps this instead of replacing it.
+- [Phase 4] added `seatingModel()`/`SeatingModel` and the abstract `AbstractBookingPolicy` (not in architecture.json) so window arithmetic and mode windows are written once; the three policy classes only declare mode plus model.
+- [Phase 4] `PolicyFactory(boolean registerDefaults)` mirrors `FareStrategyFactory` so an unregistered mode is testable.
 - [Phase 3] `RouteSearchService` gained a CHEAPEST branch (CHEAPEST + FASTEST paths, deduped, ranked by `CheapestRanker`, best + 2 alternatives) plus the `journeySignature` helper and the renamed private `searchPaths`; Dijkstra, ranking comparators and Phase 2 outputs are unchanged.
 
 ## 5. Known Issues and Lessons
@@ -104,6 +115,18 @@ Notes: money never rounds inside a decorator, so `FareCalculator.round` is the s
 Limitation: CHEAPEST candidate generation still uses the distance heuristic, so only the final ranking is exact money; a path that is expensive per km but cheap per slab can be missed (widen the candidate set in a later phase if needed).
 Remaining: none.
 
+### Phase 4: Booking and Cancellation (2026-11-27)
+Built: SeatingModel, BookingPolicy + AbstractBookingPolicy + Bus/Metro/Tram policies, CancellationPolicy + 3 tier policies, PolicyFactory, Ticket (TKT-000001 generator, synchronized cancel), PaymentPort + StubPaymentPort, VehicleLookup + InMemoryVehicleRegistry, Repository + InMemoryRepository + TicketRepository, BookingService, MutableClock, BookingTests, CancellationTests.
+Tests: 60/60 pass — 7/1/2-day windows with +1 min rejection, departure at/before now, 10.00/27.00/15.00 totals, student 7.50, discontinuous/out-of-order/empty/null rejection, 40-seat full bus + 41st rejected + rebook after cancel, atomic multi-leg rollback, payment failure rollback, NO-CHARGE child ticket, bus 9.00/5.00/5.00/0.00, metro 21.60/10.80/10.80/0.00, tram 11.25/0.00, two-leg 43.20 and 32.40, mixed 30.60, double/wrong/unknown cancel guards, 50-thread booking exactly 40, 20-thread cancel exactly one refund, all Phase 1-3 cases.
+Notes: seats are reserved per (vehicle, departure) for the whole run — no segment-level occupancy, so two passengers on one departure always take two seats even when their stop ranges do not overlap; booking does not re-verify a leg departure against the route timetable because legs come from JourneyPlanner. Cancellation rounds each leg refund before summing.
+Remaining: none.
+
+### Phase 5: Payments and Travel Passes (2026-11-27)
+Built: PaymentType, TransactionKind, Transaction (TXN-000001), WalletAccount, PaymentMethod + UpiPayment/CardPayment/WalletPayment, PaymentFactory, PaymentService (PaymentPort), TransactionRepository, TravelPass (PASS-000001) + PassType rewrite, PassRepository, PassService (PassCoverage), Passenger wallet edit, PaymentTests, PassTests, PaymentBookingTests.
+Tests: 81/81 pass three runs in a row — wallet invariants and sub-paisa rejection, 50-thread top-ups and capped debits, UPI/Card validation, Luhn plus reflection proof that no full PAN is stored, refund caps (10.00 max, 0.01 rejected), REFUND_PENDING for UPI/Card with untouched wallet, FAILED record with InsufficientBalance cause, pass products and validTo (Dec 2 / Dec 31), 5-of-20 pass purchases, coverage boundary 05:59 vs 06:00, best-pass choice, requireValid expiry, wallet booking/refund with CHARGE+REFUND records, free pass-covered booking, mixed MONTHLY_METRO ticket, declined payment releases seats, 10-of-20 concurrent bookings, all Phase 1-4 cases.
+Notes: PaymentService keeps ONE saved method per passenger, so concurrent bookings by the same passenger share it; passes are time-based only (no ride counting); card numbers are never stored — only last 4 digits survive, and Phase 6 must persist only method type, masked instrument and UPI id; `WalletPayment` resolves refund wallets from the passengers it has charged in this process.
+Remaining: none.
+
 ## 7. Next Action
 
-Start Phase 4 (Booking and Cancellation). Reuse the Phase 1 `netlink.booking.SeatAllocation` and `netlink.model.Vehicle`; price legs through `FareCalculator`. Do not recreate SeatAllocation.
+Start Phase 6 (Persistence and Seed Data). Add FileStore/CsvCodec/DataLoader/DataSaver over the existing repositories, wrap `InMemoryVehicleRegistry` with VehicleService, and seed the 5 passengers with wallets. Persist transactions as method type + masked instrument (+ UPI id), never a PAN.

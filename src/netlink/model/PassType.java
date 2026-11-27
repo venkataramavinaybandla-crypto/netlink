@@ -1,38 +1,47 @@
-// Role: Enumerates travel pass products with validity, price and mode scope.
+// Role: Enumerates travel pass products with duration, price and mode scope.
 // Inputs: Nothing; fixed constants from context.md 5.5.
-// Output: Validity days, INR price and metro-only scope for pass purchase and coverage checks.
+// Output: Duration in days, INR price and a mode scope Set (empty means all modes).
 // Threats: Wrong validity boundary (inclusive last day), MONTHLY_METRO wrongly covering Bus/Tram, price drift.
-// Stack: java.lang.Enum, java.math.BigDecimal
+// Stack: java.lang.Enum, java.math.BigDecimal, java.util.Set, netlink.model.TransportMode
 package netlink.model;
 
 import java.math.BigDecimal;
+import java.util.Set;
 
 public enum PassType {
 
-    DAY(1, "100.00", false),
-    WEEKLY(7, "500.00", false),
-    MONTHLY(30, "1500.00", false),
-    MONTHLY_METRO(30, "1000.00", true);
+    DAY(1, "100.00", Set.of()),
+    WEEKLY(7, "500.00", Set.of()),
+    MONTHLY(30, "1500.00", Set.of()),
+    MONTHLY_METRO(30, "1000.00", Set.of(TransportMode.METRO));
 
-    private final int validityDays;
+    private final int durationDays;
     private final BigDecimal price;
-    private final boolean metroOnly;
+    private final Set<TransportMode> scope;
 
-    PassType(int validityDays, String price, boolean metroOnly) {
-        this.validityDays = validityDays;
+    PassType(int durationDays, String price, Set<TransportMode> scope) {
+        this.durationDays = durationDays;
         this.price = new BigDecimal(price);
-        this.metroOnly = metroOnly;
+        this.scope = Set.copyOf(scope);
     }
 
-    public int getValidityDays() {
-        return validityDays;
+    public int getDurationDays() {
+        return durationDays;
     }
 
     public BigDecimal getPrice() {
         return price;
     }
 
-    public boolean isMetroOnly() {
-        return metroOnly;
+    /** Empty means all modes. */
+    public Set<TransportMode> getScope() {
+        return scope;
+    }
+
+    public boolean covers(TransportMode mode) {
+        if (mode == null) {
+            return false;
+        }
+        return scope.isEmpty() || scope.contains(mode);
     }
 }
