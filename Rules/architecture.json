@@ -1,0 +1,267 @@
+{
+  "project": "NetLink",
+  "origin": "CityConnect - Intelligent Public Transportation System",
+  "language": "Java",
+  "jdk": "17+",
+  "dependencies": "none (standard library only)",
+  "rootPackage": "netlink",
+  "entryPoint": "netlink.Main",
+  "headerRule": "Every .java file starts with exactly 5 comment lines: Role, Inputs, Output, Threats, Stack (see agents.md section 8)",
+  "build": {
+    "compile": "javac -d out $(find src -name \"*.java\")",
+    "run": "java -cp out netlink.Main",
+    "test": "java -cp out netlink.test.TestRunner"
+  },
+  "layout": {
+    "src": "src/netlink/...",
+    "out": "compiled classes",
+    "data": "runtime CSV/text persistence files",
+    "docs": "agents.md, context.md, architecture.json, memory.md, workflows.md"
+  },
+  "designPatterns": {
+    "Strategy": ["FareStrategy", "BookingPolicy", "CancellationPolicy", "PaymentMethod"],
+    "Decorator": ["TimeOfDayFareDecorator", "CategoryDiscountDecorator"],
+    "Factory": ["TransportFactory", "FareStrategyFactory", "PolicyFactory", "PaymentFactory"],
+    "Repository": ["PassengerRepository", "VehicleRepository", "RouteRepository", "TicketRepository", "PassRepository", "TransactionRepository"],
+    "Singleton": ["NetworkGraph (single instance holder via ServiceRegistry)"],
+    "Facade": ["NetLinkApp wires services for the CLI"]
+  },
+  "extensibilityContract": "Adding a new transport mode (e.g. Ferry) = add enum value + Vehicle subclass + FareStrategy + BookingPolicy + CancellationPolicy + register in factories. No edits to services.",
+  "packages": {
+    "netlink.model": {
+      "purpose": "Domain objects",
+      "classes": {
+        "TransportMode": "enum BUS, METRO, TRAM with display name and advanceBookingDays",
+        "PassengerCategory": "enum ADULT, STUDENT, SENIOR, CHILD with discount percent",
+        "TicketStatus": "enum CONFIRMED, CANCELLED, COMPLETED",
+        "PaymentStatus": "enum SUCCESS, FAILED, REFUND_PENDING, REFUNDED",
+        "Passenger": "id, name, category, age, WalletAccount, list of pass ids",
+        "Stop": "id, name",
+        "Segment": "from, to, distanceKm (BigDecimal), travelMinutes",
+        "Route": "id, name, mode, ordered stops, segments, Schedule",
+        "Schedule": "route id, first and last departure, frequency minutes, generates departure LocalTimes",
+        "Vehicle (abstract)": "id, mode, capacity, abstract reserve/release; implements Bookable",
+        "Bus": "seat-numbered, capacity 40",
+        "MetroTrain": "capacity-counted, capacity 300",
+        "Tram": "seat-numbered, capacity 30",
+        "Leg": "route, boarding stop, alighting stop, distanceKm, travelMinutes, departure",
+        "Journey": "list of Leg, totalMinutes, transfers, totalFare",
+        "Ticket": "id, passenger id, journey legs, seat assignments, fare paid, status, bookedAt",
+        "TravelPass": "id, type, mode scope, validFrom, validTo, price",
+        "PassType": "enum DAY, WEEKLY, MONTHLY, MONTHLY_METRO",
+        "Transaction": "id, passenger id, amount, method, status, timestamp, reference"
+      }
+    },
+    "netlink.model.contract": {
+      "purpose": "Common interfaces",
+      "classes": {
+        "Bookable": "boolean hasAvailability(departure); reserve(departure, seatRequest) returns SeatAllocation; release(allocation)",
+        "Identifiable": "String getId()"
+      }
+    },
+    "netlink.exception": {
+      "purpose": "Checked business exceptions, all extend NetLinkException",
+      "classes": [
+        "NetLinkException",
+        "InvalidRouteException",
+        "SeatUnavailableException",
+        "BookingWindowException",
+        "InvalidTicketStateException",
+        "PaymentFailedException",
+        "InsufficientBalanceException",
+        "PassExpiredException",
+        "ValidationException",
+        "PersistenceException"
+      ]
+    },
+    "netlink.network": {
+      "purpose": "Graph and route search",
+      "classes": {
+        "NetworkGraph": "adjacency list of stops and edges with mode/route metadata",
+        "SearchCriteria": "enum FASTEST, CHEAPEST, FEWEST_TRANSFERS",
+        "RouteSearchService": "Dijkstra over (stop, route) states with 5 minute transfer penalty; returns best plus up to 2 alternatives",
+        "JourneyPlanner": "turns graph paths into Journey objects with Legs"
+      }
+    },
+    "netlink.fare": {
+      "purpose": "Fare calculation",
+      "classes": {
+        "FareStrategy": "interface: BigDecimal baseFare(Leg leg)",
+        "BusFareStrategy": "5 km base then per-km",
+        "MetroFareStrategy": "distance slabs",
+        "TramFareStrategy": "flat",
+        "FareDecorator (abstract)": "wraps a FareStrategy",
+        "TimeOfDayFareDecorator": "peak multiplier 1.20 for bus/tram, off-peak 0.90 for metro",
+        "CategoryDiscountDecorator": "passenger category discount",
+        "FareStrategyFactory": "builds the decorated chain per TransportMode",
+        "FareCalculator": "computes Journey fare; applies pass coverage"
+      }
+    },
+    "netlink.booking": {
+      "purpose": "Booking and cancellation",
+      "classes": {
+        "BookingPolicy": "interface: validateWindow(departure, now), seatingModel",
+        "BusBookingPolicy": "7 day window, numbered seats",
+        "MetroBookingPolicy": "1 day window, capacity count",
+        "TramBookingPolicy": "2 day window, numbered seats",
+        "CancellationPolicy": "interface: BigDecimal refundPercent(Duration untilDeparture)",
+        "BusCancellationPolicy": "90/50/0",
+        "MetroCancellationPolicy": "80/40/0",
+        "TramCancellationPolicy": "75/0/0",
+        "PolicyFactory": "returns BookingPolicy and CancellationPolicy per mode",
+        "SeatAllocation": "vehicle id, departure, seat numbers or count",
+        "BookingService": "book (search, fare, reserve, pay, persist atomically), cancel (state check, refund, release)"
+      }
+    },
+    "netlink.payment": {
+      "purpose": "Payments and passes",
+      "classes": {
+        "PaymentMethod": "interface: Transaction pay(BigDecimal amount, Passenger p); Transaction refund(Transaction t, BigDecimal amount)",
+        "UpiPayment": "validates name@bank",
+        "CardPayment": "Luhn check, stores last 4 digits only",
+        "WalletPayment": "debits WalletAccount thread-safely",
+        "PassPayment": "zero-cost coverage check against active passes",
+        "WalletAccount": "balance, topUp, debit with lock, never negative",
+        "PaymentFactory": "creates method by enum PaymentType",
+        "PaymentService": "orchestrates pay and refund, writes Transaction log",
+        "PassService": "purchase, validity check, best-pass selection"
+      }
+    },
+    "netlink.repository": {
+      "purpose": "In-memory stores backed by files",
+      "classes": [
+        "Repository<T extends Identifiable> (generic interface: save, findById, findAll, delete)",
+        "InMemoryRepository<T> (ConcurrentHashMap base)",
+        "PassengerRepository",
+        "VehicleRepository",
+        "RouteRepository",
+        "TicketRepository",
+        "PassRepository",
+        "TransactionRepository"
+      ]
+    },
+    "netlink.persistence": {
+      "purpose": "File I/O",
+      "classes": {
+        "FileStore": "atomic write (temp file then move), UTF-8, java.nio",
+        "CsvCodec": "escape/parse CSV safely",
+        "DataLoader": "loads all repositories on start; creates files if missing",
+        "DataSaver": "flushes repositories on every state change and on exit",
+        "SeedData": "builds the seed network from context.md section 6 if data/ is empty"
+      }
+    },
+    "netlink.service": {
+      "purpose": "Application services",
+      "classes": {
+        "PassengerService": "register, lookup, wallet top-up",
+        "VehicleService": "vehicle lookup, availability per departure",
+        "ScheduleService": "next departures for a route and stop",
+        "ServiceRegistry": "wires every service and repository, single instance"
+      }
+    },
+    "netlink.ui": {
+      "purpose": "Console interface",
+      "classes": {
+        "ConsoleIO": "safe int/string/date reads with validation and retry",
+        "Menu": "main menu loop",
+        "PassengerMenu": "register, login, wallet",
+        "SearchMenu": "search routes by criteria",
+        "BookingMenu": "book, view, cancel tickets",
+        "PassMenu": "buy and view passes",
+        "TableFormatter": "aligned text tables for tickets and routes"
+      }
+    },
+    "netlink.test": {
+      "purpose": "Self-written tests, no JUnit",
+      "classes": [
+        "TestRunner (runs all, prints pass/fail summary, exit code 1 on failure)",
+        "Assert (assertEquals, assertTrue, assertThrows)",
+        "FareTests",
+        "RouteSearchTests",
+        "BookingTests",
+        "PaymentTests",
+        "PersistenceTests",
+        "ConcurrencyTests"
+      ]
+    },
+    "netlink": {
+      "purpose": "Entry point",
+      "classes": {
+        "Main": "starts DataLoader, builds ServiceRegistry, launches Menu"
+      }
+    }
+  },
+  "dataFlow": {
+    "bookTicket": [
+      "Menu collects origin, destination, criteria, date, time, category",
+      "RouteSearchService returns Journey options",
+      "FareCalculator prices the chosen Journey (PassService checked first)",
+      "BookingService validates window via BookingPolicy",
+      "Vehicle.reserve() allocates seats (locked)",
+      "PaymentService.pay() charges via PaymentMethod",
+      "On payment failure: release seats, throw PaymentFailedException",
+      "On success: save Ticket, persist, return confirmation"
+    ],
+    "cancelTicket": [
+      "BookingService loads Ticket and checks status is CONFIRMED",
+      "CancellationPolicy gives refund percent for time until departure",
+      "PaymentService.refund() for the refund amount",
+      "Vehicle.release() frees seats",
+      "Ticket status set to CANCELLED, persist"
+    ]
+  },
+  "files": {
+    "persistence": ["data/passengers.csv", "data/vehicles.csv", "data/routes.csv", "data/tickets.csv", "data/passes.csv", "data/transactions.csv"]
+  },
+  "phases": [
+    {
+      "id": 1,
+      "name": "Foundation",
+      "targetMinutes": 20,
+      "builds": ["netlink.exception.*", "netlink.model enums", "Passenger, Stop, Segment, Route, Schedule", "Vehicle, Bus, MetroTrain, Tram", "Bookable, Identifiable", "Assert helper"],
+      "doneWhen": "All compile; a smoke test in TestRunner creates each vehicle and reserves/releases seats"
+    },
+    {
+      "id": 2,
+      "name": "Network and Route Search",
+      "targetMinutes": 20,
+      "builds": ["Leg, Journey", "NetworkGraph", "SearchCriteria", "RouteSearchService", "JourneyPlanner", "SeedData (network part)"],
+      "doneWhen": "RouteSearchTests pass: Airport to Stadium, Greenfield to Harbor, no-path case, transfer penalty applied"
+    },
+    {
+      "id": 3,
+      "name": "Dynamic Fare Engine",
+      "targetMinutes": 20,
+      "builds": ["FareStrategy + 3 strategies", "FareDecorator + 2 decorators", "FareStrategyFactory", "FareCalculator"],
+      "doneWhen": "FareTests pass every slab boundary, peak start/end boundary, every category, and rounding"
+    },
+    {
+      "id": 4,
+      "name": "Booking and Cancellation",
+      "targetMinutes": 25,
+      "builds": ["BookingPolicy + 3", "CancellationPolicy + 3", "PolicyFactory", "SeatAllocation", "Ticket, TicketStatus", "TicketRepository", "BookingService (booking with a stub payment)"],
+      "doneWhen": "BookingTests pass: window violation, full vehicle, double cancel, refund tiers; ConcurrencyTests prove no overbooking with 50 threads"
+    },
+    {
+      "id": 5,
+      "name": "Payments and Travel Passes",
+      "targetMinutes": 20,
+      "builds": ["PaymentMethod + 4 implementations", "WalletAccount", "PaymentFactory", "PaymentService", "Transaction", "TravelPass, PassType, PassService", "integrate into BookingService"],
+      "doneWhen": "PaymentTests pass: Luhn, UPI format, wallet never negative under threads, pass covers fare, expired pass rejected, payment failure leaves seat free"
+    },
+    {
+      "id": 6,
+      "name": "Persistence and Seed Data",
+      "targetMinutes": 20,
+      "builds": ["Repository + InMemoryRepository + concrete repos", "FileStore", "CsvCodec", "DataLoader, DataSaver", "SeedData (passengers and full)", "ServiceRegistry, PassengerService, VehicleService, ScheduleService"],
+      "doneWhen": "PersistenceTests pass: save, restart, reload gives identical state; corrupted line is reported, not crashing"
+    },
+    {
+      "id": 7,
+      "name": "Console UI, Integration and Polish",
+      "targetMinutes": 25,
+      "builds": ["ConsoleIO", "Menu + 4 sub-menus", "TableFormatter", "Main", "end-to-end test", "README.md", "run scripts"],
+      "doneWhen": "Full demo flow works from the CLI: register, top-up, search, book, cancel with refund, buy pass, restart with data intact; all tests green"
+    }
+  ]
+}
