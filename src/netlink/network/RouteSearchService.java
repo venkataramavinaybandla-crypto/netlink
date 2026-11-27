@@ -2,7 +2,7 @@
 // Inputs: Origin/destination stop ids, SearchCriteria, departure time, graph and a LegCostEstimator.
 // Output: Ordered List of Journeys (best first, at most 3, distinct); empty list when no path exists.
 // Threats: Overbooking of states at one stop, missing transfer-only-at-shared-stop rule, duplicate alternatives, null inputs.
-// Stack: java.math.BigDecimal, java.time.LocalDateTime, java.util.ArrayList, java.util.Comparator, java.util.HashMap, java.util.LinkedHashSet, java.util.List, java.util.Map, java.util.PriorityQueue, java.util.Set, netlink.model.Journey, netlink.model.Leg, netlink.model.Route, netlink.exception.ValidationException, netlink.exception.InvalidRouteException
+// Stack: java.math.BigDecimal, java.time.LocalDateTime, java.util.ArrayList, java.util.Comparator, java.util.HashMap, java.util.LinkedHashSet, java.util.List, java.util.Map, java.util.PriorityQueue, java.util.Set, netlink.fare.CheapestRanker, netlink.fare.FareCalculator, netlink.fare.FareStrategyFactory, netlink.model.Journey, netlink.model.Leg, netlink.model.PassengerCategory, netlink.model.Route, netlink.exception.ValidationException, netlink.exception.InvalidRouteException
 package netlink.network;
 
 import java.math.BigDecimal;
@@ -18,8 +18,12 @@ import java.util.Set;
 
 import netlink.exception.InvalidRouteException;
 import netlink.exception.ValidationException;
+import netlink.fare.CheapestRanker;
+import netlink.fare.FareCalculator;
+import netlink.fare.FareStrategyFactory;
 import netlink.model.Journey;
 import netlink.model.Leg;
+import netlink.model.PassengerCategory;
 import netlink.model.Route;
 
 public final class RouteSearchService {
@@ -27,10 +31,13 @@ public final class RouteSearchService {
     private static final int TRANSFER_PENALTY_MINUTES = 5;
     private static final int FEWEST_TRANSFERS_WEIGHT = 1000;
     private static final int MAX_ALTERNATIVES = 2;
+    private static final int MAX_OPTIONS = MAX_ALTERNATIVES + 1;
 
     private final NetworkGraph graph;
     private final LegCostEstimator costEstimator;
     private final JourneyPlanner planner;
+    private final CheapestRanker cheapestRanker =
+            new CheapestRanker(new FareCalculator(new FareStrategyFactory()), PassengerCategory.ADULT);
 
     public RouteSearchService(NetworkGraph graph, LegCostEstimator costEstimator) {
         if (graph == null || costEstimator == null) {
@@ -58,6 +65,44 @@ public final class RouteSearchService {
         graph.requireStop(originId);
         graph.requireStop(destinationId);
 
+        if (criteria == SearchCriteria.CHEAPEST) {
+            return cheapestOptions(originId, destinationId, departureTime);
+        }
+        return searchPaths(originId, destinationId, criteria, departureTime);
+    }
+
+    /**
+     * Exact-fare CHEAPEST: the distance-weighted CHEAPEST path and the FASTEST path are both planned,
+     * deduplicated, then ranked by the real fare. The candidate set is small because Dijkstra edge
+     * costs stay a heuristic (distance); only the final ranking uses exact money.
+     */
+    private List<Journey> cheapestOptions(String originId, String destinationId, LocalDateTime departureTime)
+            throws ValidationException, InvalidRouteException {
+        List<Journey> candidates = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (SearchCriteria candidate : List.of(SearchCriteria.CHEAPEST, SearchCriteria.FASTEST)) {
+            for (Journey journey : searchPaths(originId, destinationId, candidate, departureTime)) {
+                if (seen.add(journeySignature(journey))) {
+                    candidates.add(journey);
+                }
+            }
+        }
+        List<Journey> ranked = cheapestRanker.rank(candidates);
+        return List.copyOf(ranked.subList(0, Math.min(MAX_OPTIONS, ranked.size())));
+    }
+
+    private static String journeySignature(Journey journey) {
+        StringBuilder builder = new StringBuilder();
+        for (Leg leg : journey.getLegs()) {
+            builder.append(leg.getRoute().getId()).append(':')
+                    .append(leg.getBoardingStop().getId()).append('>')
+                    .append(leg.getAlightingStop().getId()).append(';');
+        }
+        return builder.toString();
+    }
+
+    private List<Journey> searchPaths(String originId, String destinationId, SearchCriteria criteria,
+            LocalDateTime departureTime) throws ValidationException, InvalidRouteException {
         PathResult best = findPath(originId, destinationId, criteria, departureTime, Set.of());
         if (best == null) {
             return List.of();

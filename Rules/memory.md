@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 1 | Foundation | DONE (green) | 2026-11-27 |
 | 2 | Network and Route Search | DONE (green) | 2026-11-27 |
-| 3 | Dynamic Fare Engine | NOT STARTED | |
+| 3 | Dynamic Fare Engine | DONE (green) | 2026-11-27 |
 | 4 | Booking and Cancellation | NOT STARTED | |
 | 5 | Payments and Travel Passes | NOT STARTED | |
 | 6 | Persistence and Seed Data | NOT STARTED | |
@@ -16,9 +16,9 @@
 
 Status values: `NOT STARTED`, `IN PROGRESS`, `DONE (green)`, `PARTIAL (see notes)`.
 
-**Current phase:** 3
-**Last compiling state:** Phase 2 — 43 .java files compile clean with plain `javac -d out`
-**Test status:** 28/28 cases pass (`java -cp out netlink.test.TestRunner`, exit 0); header audit clean on all 43 files
+**Current phase:** 4
+**Last compiling state:** Phase 3 — 57 .java files compile clean with plain `javac -d out`
+**Test status:** 41/41 cases pass (`java -cp out netlink.test.TestRunner`, exit 0); header audit + line-6 package check clean on all 57 files
 
 ## 2. Locked Decisions (do not revisit without Vinay's approval)
 
@@ -47,6 +47,9 @@ Format: `[Phase N] assumption: why`
 - [Phase 2] assumption: search tie-break ranks (criteria cost, transfers, raw minutes). For FASTEST the cost already contains the 5-minute penalty, so an equal cost means an equal weighted time and fewer transfers decides; for CHEAPEST raw minutes break the tie.
 - [Phase 2] assumption: stop ids are the upper-cased stop names (`CENTRAL`, `TECH_PARK` would be `TECHPARK`); `SeedData.stopId(name)` is the single source of that mapping.
 - [Phase 2] assumption: a reverse-direction ride boards at first-departure + cumulative minutes from the route's first stop, since schedules are generated from the first stop only (no separate reverse timetable).
+- [Phase 3] assumption: CHEAPEST ranking prices candidates as ADULT, because `RouteSearchService.search` receives no Passenger; the category discount is uniform per journey, so ADULT ordering matches any single-category passenger.
+- [Phase 3] assumption: a pass-covered leg is reported as `0.00` at scale 2 inside `FareBreakdown`, so the total is a plain sum of leg fares.
+- [Phase 3] assumption: the zero-distance / null-departure guards in `FareCalculator` are unreachable through `Leg` (Phase 1 constructor already rejects them); the test therefore proves the `Leg` rejection, and the calculator keeps the guard for future callers.
 
 ## 4. Deviations From architecture.json
 
@@ -57,6 +60,12 @@ Format: `[Phase N] changed X to Y because Z`
 - [Phase 2] `netlink.network.LegCostEstimator` + `DistanceCostEstimator` (cost = distanceKm) added as the CHEAPEST edge weight; Phase 3 must replace the estimator with real fares and must not change RouteSearchService.
 - [Phase 2] `RouteSearchService` builds its own `JourneyPlanner(graph)` instead of taking one as a constructor argument, keeping the public constructor to (graph, estimator).
 - [Phase 2] `NetworkGraph.Edge` is a nested public class (architecture.json lists only NetworkGraph) because search and planner both need route/stops/distance per directed segment.
+- [Phase 3] `FareStrategy` method is `fare(Leg)` rather than architecture.json's `baseFare(Leg)`, because decorators return adjusted (not base) fares and the interface is shared by both.
+- [Phase 3] added `FareBreakdown` (record), `PassCoverage`, `NoPassCoverage` and `CheapestRanker` to `netlink.fare`; none are listed in architecture.json but each is required by the Phase 3 contract.
+- [Phase 3] `FareCalculator` also exposes `legFare(Leg, PassengerCategory)` and `fareTotal(Journey, PassengerCategory)` so ranking can price without fabricating a Passenger; `fare(Journey, Passenger)` per spec remains the primary API.
+- [Phase 3] `FareStrategyFactory(boolean registerDefaults)` added: a defaulted factory cannot produce an unregistered mode, and this constructor is the seam that makes that failure path testable.
+- [Phase 3] supersedes the Phase 2 note about replacing the estimator: per the Phase 3 prompt the injected `LegCostEstimator` stays the Dijkstra heuristic (distance) and exact fares are used only for final CHEAPEST ranking. Limitation logged in the completion log.
+- [Phase 3] `RouteSearchService` gained a CHEAPEST branch (CHEAPEST + FASTEST paths, deduped, ranked by `CheapestRanker`, best + 2 alternatives) plus the `journeySignature` helper and the renamed private `searchPaths`; Dijkstra, ranking comparators and Phase 2 outputs are unchanged.
 
 ## 5. Known Issues and Lessons
 
@@ -88,6 +97,13 @@ Notes: anything the next phase must know
 Remaining: anything deferred, or "none"
 ```
 
+### Phase 3: Dynamic Fare Engine (2026-11-27)
+Built: FareStrategy + Bus/Metro/Tram strategies, FareDecorator + TimeOfDay/CategoryDiscount decorators, FareStrategyFactory (EnumMap registry), PassCoverage + NoPassCoverage, FareBreakdown record, FareCalculator (round once, scale 2 HALF_UP), CheapestRanker, FareTests.
+Tests: 41/41 pass — every metro slab edge (2/2.01/5/5.01/12/12.01/21/21.01 km), bus 5/5.01/9 km, tram flat, peak edges 07:59/08:00/09:59/10:00/16:59/17:00/19:59/20:00, all categories, 10.05->7.5375->7.54 rounding, two-leg journey 54/40.50/60/57/0, pass-covered metro legs free with the bus leg charged, invalid inputs, TRAM registry override 20.00, 50 threads identical, CHEAPEST <= FASTEST on three seed pairs, all Phase 1/2 cases.
+Notes: money never rounds inside a decorator, so `FareCalculator.round` is the single rounding point; the factory synchronises registry access, so register/forMode is thread-safe and the chain is stateless.
+Limitation: CHEAPEST candidate generation still uses the distance heuristic, so only the final ranking is exact money; a path that is expensive per km but cheap per slab can be missed (widen the candidate set in a later phase if needed).
+Remaining: none.
+
 ## 7. Next Action
 
-Start Phase 3 (Dynamic Fare Engine). Replace `DistanceCostEstimator` with real fares behind `LegCostEstimator`; do not edit RouteSearchService. Fare pipeline order stays base -> time-of-day -> category -> HALF_UP.
+Start Phase 4 (Booking and Cancellation). Reuse the Phase 1 `netlink.booking.SeatAllocation` and `netlink.model.Vehicle`; price legs through `FareCalculator`. Do not recreate SeatAllocation.
