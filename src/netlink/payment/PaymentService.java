@@ -2,20 +2,23 @@
 // Inputs: TransactionRepository, Clock, saved PaymentMethod per passenger, charge references and refund amounts.
 // Output: Transaction ids as references; CHARGE/REFUND records saved, FAILED records kept for declines.
 // Threats: Refunding more than was charged, unknown references, lost failure records, method or map races.
-// Stack: java.math.BigDecimal, java.time.Clock, java.time.LocalDateTime, java.util.Map, java.util.concurrent.ConcurrentHashMap, netlink.booking.PaymentPort, netlink.exception.PaymentFailedException, netlink.exception.ValidationException, netlink.model.Passenger, netlink.model.PaymentStatus, netlink.model.Transaction, netlink.model.TransactionKind, netlink.repository.TransactionRepository
+// Stack: java.math.BigDecimal, java.time.Clock, java.time.LocalDateTime, java.util.List, java.util.Map, java.util.concurrent.ConcurrentHashMap, java.util.function.Function, netlink.booking.PaymentPort, netlink.exception.PaymentFailedException, netlink.exception.ValidationException, netlink.model.Passenger, netlink.model.PaymentStatus, netlink.model.PaymentType, netlink.model.Transaction, netlink.model.TransactionKind, netlink.repository.TransactionRepository
 package netlink.payment;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import netlink.booking.PaymentPort;
 import netlink.exception.PaymentFailedException;
 import netlink.exception.ValidationException;
 import netlink.model.Passenger;
 import netlink.model.PaymentStatus;
+import netlink.model.PaymentType;
 import netlink.model.Transaction;
 import netlink.model.TransactionKind;
 import netlink.repository.TransactionRepository;
@@ -29,6 +32,7 @@ public final class PaymentService implements PaymentPort {
     private final Map<String, PaymentMethod> methodsByPassenger = new ConcurrentHashMap<>();
     private final Map<String, Issued> issuedByReference = new ConcurrentHashMap<>();
     private final Map<String, BigDecimal> refundedByReference = new ConcurrentHashMap<>();
+    private volatile Function<String, WalletAccount> walletResolver = passengerId -> null;
 
     public PaymentService(TransactionRepository transactions, Clock clock) {
         if (transactions == null || clock == null) {
@@ -48,9 +52,96 @@ public final class PaymentService implements PaymentPort {
         methodsByPassenger.put(passengerId, method);
     }
 
+    /** Lets restored wallet charges find a passenger's wallet after a restart. */
+    public void bindWallets(Function<String, WalletAccount> resolver) {
+        if (resolver == null) {
+            throw new IllegalArgumentException("a wallet resolver is required");
+        }
+        this.walletResolver = resolver;
+    }
+
     /** Saved method for the passenger, defaulting to a wallet payment. */
     public PaymentMethod methodFor(String passengerId) {
-        return methodsByPassenger.computeIfAbsent(passengerId, id -> new WalletPayment(clock));
+        return methodsByPassenger.computeIfAbsent(passengerId,
+                id -> new WalletPayment(clock, this::resolveWallet));
+    }
+
+    /** Instrument type to persist; a saved CARD is deliberately reported as WALLET. */
+    public PaymentType savedType(String passengerId) {
+        PaymentMethod method = methodsByPassenger.get(passengerId);
+        if (method == null) {
+            return PaymentType.WALLET;
+        }
+        return method.type() == PaymentType.CARD ? PaymentType.WALLET : method.type();
+    }
+
+    /** The saved UPI id, or an empty string when the saved method is not UPI. */
+    public String savedUpiId(String passengerId) {
+        PaymentMethod method = methodsByPassenger.get(passengerId);
+        if (method instanceof UpiPayment) {
+            return ((UpiPayment) method).getUpiId();
+        }
+        return "";
+    }
+
+    /**
+     * Rebuilds the refund map after a restart: charges become refundable references again and
+     * already-settled refunds count against their cap. Entries whose instrument cannot be rebuilt
+     * are skipped rather than failing the whole load.
+     */
+    public void restoreHistory(List<Transaction> history) {
+        if (history == null) {
+            return;
+        }
+        for (Transaction transaction : history) {
+            if (transaction.getKind() != TransactionKind.CHARGE
+                    || transaction.getStatus() != PaymentStatus.SUCCESS) {
+                continue;
+            }
+            try {
+                issuedByReference.put(transaction.getId(),
+                        new Issued(transaction, methodFromHistory(transaction)));
+                refundedByReference.put(transaction.getId(), ZERO);
+            } catch (ValidationException unrebuildable) {
+                issuedByReference.remove(transaction.getId());
+                refundedByReference.remove(transaction.getId());
+            }
+        }
+        for (Transaction transaction : history) {
+            if (transaction.getKind() != TransactionKind.REFUND
+                    || transaction.getLinkedTransactionId() == null) {
+                continue;
+            }
+            String original = transaction.getLinkedTransactionId();
+            if (!issuedByReference.containsKey(original)) {
+                continue;
+            }
+            refundedByReference.merge(original, transaction.getAmount(), BigDecimal::add);
+        }
+    }
+
+    private PaymentMethod methodFromHistory(Transaction transaction) throws ValidationException {
+        switch (transaction.getType()) {
+            case WALLET:
+                return new WalletPayment(clock, this::resolveWallet);
+            case UPI:
+                return new UpiPayment(transaction.getMaskedInstrument(), clock);
+            case CARD:
+                return CardPayment.restore(last4Of(transaction.getMaskedInstrument()), clock);
+            default:
+                throw new ValidationException("unsupported payment type " + transaction.getType());
+        }
+    }
+
+    private WalletAccount resolveWallet(String passengerId) {
+        return walletResolver.apply(passengerId);
+    }
+
+    private static String last4Of(String maskedInstrument) throws ValidationException {
+        if (maskedInstrument == null || !maskedInstrument.matches("\\*{4}\\d{4}")) {
+            throw new ValidationException("a restored card needs '****' plus 4 digits, got " + maskedInstrument);
+        }
+        return maskedInstrument.substring(4);
     }
 
     @Override

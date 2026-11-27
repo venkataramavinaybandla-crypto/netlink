@@ -1,5 +1,5 @@
 // Role: Runs every NetLink test class, prints PASS/FAIL per case and a final tally.
-// Inputs: Test classes VehicleTests, ScheduleTests, RouteSearchTests, FareTests, BookingTests, CancellationTests, PaymentTests, PassTests, PaymentBookingTests, ConcurrencyTests with static run().
+// Inputs: All netlink.test classes with a static run(): vehicles, schedules, search, fares, booking, cancellation, payments, passes, persistence, services, UI, end-to-end, concurrency.
 // Output: Console report; process exit code 1 when any case fails, 0 when all pass.
 // Threats: Swallowing failures so the exit code lies, a stuck concurrency test hanging the run.
 // Stack: java.lang.System, java.lang.String, java.lang.Throwable
@@ -24,6 +24,10 @@ public final class TestRunner {
         PaymentTests.run();
         PassTests.run();
         PaymentBookingTests.run();
+        PersistenceTests.run();
+        ServiceTests.run();
+        UiTests.run();
+        EndToEndTests.run();
         ConcurrencyTests.run();
 
         System.out.println();

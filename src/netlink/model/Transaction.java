@@ -31,7 +31,14 @@ public final class Transaction implements Identifiable {
     public Transaction(String passengerId, BigDecimal amount, PaymentType type, TransactionKind kind,
             PaymentStatus status, LocalDateTime timestamp, String reference, String linkedTransactionId,
             String maskedInstrument) throws ValidationException {
-        this.id = "TXN-" + String.format("%06d", SEQUENCE.incrementAndGet());
+        this("TXN-" + String.format("%06d", SEQUENCE.incrementAndGet()), passengerId, amount, type, kind,
+                status, timestamp, reference, linkedTransactionId, maskedInstrument);
+    }
+
+    private Transaction(String id, String passengerId, BigDecimal amount, PaymentType type,
+            TransactionKind kind, PaymentStatus status, LocalDateTime timestamp, String reference,
+            String linkedTransactionId, String maskedInstrument) throws ValidationException {
+        this.id = id;
         this.passengerId = Validation.requireText(passengerId, "transaction passenger id");
         Validation.requireNonNull(amount, "transaction amount");
         if (amount.signum() < 0) {
@@ -45,6 +52,20 @@ public final class Transaction implements Identifiable {
         this.reference = Validation.requireText(reference, "transaction reference");
         this.linkedTransactionId = linkedTransactionId;
         this.maskedInstrument = Validation.requireText(maskedInstrument, "transaction masked instrument");
+    }
+
+    /** Restore factory for persistence: keeps the stored id and status, and advances the generator. */
+    public static Transaction restore(String id, String passengerId, BigDecimal amount, PaymentType type,
+            TransactionKind kind, PaymentStatus status, LocalDateTime timestamp, String reference,
+            String linkedTransactionId, String maskedInstrument) throws ValidationException {
+        if (id == null || !id.matches("TXN-\\d{6,}")) {
+            throw new ValidationException("invalid transaction id " + id);
+        }
+        Transaction transaction = new Transaction(id, passengerId, amount, type, kind, status, timestamp,
+                reference, linkedTransactionId, maskedInstrument);
+        long value = Long.parseLong(id.substring(4));
+        SEQUENCE.updateAndGet(current -> Math.max(current, value));
+        return transaction;
     }
 
     @Override

@@ -37,7 +37,13 @@ public final class Ticket implements Identifiable {
     public Ticket(String passengerId, List<Leg> legs, List<SeatAllocation> allocations,
             List<BigDecimal> paidFares, BigDecimal totalPaid, String paymentReference,
             LocalDateTime bookedAt) throws ValidationException {
-        this.id = "TKT-" + String.format("%06d", SEQUENCE.incrementAndGet());
+        this(nextId(), passengerId, legs, allocations, paidFares, totalPaid, paymentReference, bookedAt);
+    }
+
+    private Ticket(String id, String passengerId, List<Leg> legs, List<SeatAllocation> allocations,
+            List<BigDecimal> paidFares, BigDecimal totalPaid, String paymentReference,
+            LocalDateTime bookedAt) throws ValidationException {
+        this.id = id;
         this.passengerId = Validation.requireText(passengerId, "ticket passenger id");
         if (legs == null || legs.isEmpty()) {
             throw new ValidationException("a ticket needs at least one leg");
@@ -70,6 +76,28 @@ public final class Ticket implements Identifiable {
         this.totalPaid = totalPaid.setScale(2, RoundingMode.HALF_UP);
         this.paymentReference = Validation.requireText(paymentReference, "ticket payment reference");
         this.bookedAt = Validation.requireNonNull(bookedAt, "ticket booked at");
+    }
+
+    /** Restore factory for persistence: keeps the stored id and advances the generator past it. */
+    public static Ticket restore(String id, String passengerId, List<Leg> legs,
+            List<SeatAllocation> allocations, List<BigDecimal> paidFares, BigDecimal totalPaid,
+            String paymentReference, LocalDateTime bookedAt) throws ValidationException {
+        Ticket ticket = new Ticket(id, passengerId, legs, allocations, paidFares, totalPaid,
+                paymentReference, bookedAt);
+        bumpSequence(id);
+        return ticket;
+    }
+
+    private static String nextId() {
+        return "TKT-" + String.format("%06d", SEQUENCE.incrementAndGet());
+    }
+
+    private static void bumpSequence(String id) throws ValidationException {
+        if (id == null || !id.matches("TKT-\\d{6,}")) {
+            throw new ValidationException("invalid ticket id " + id);
+        }
+        long value = Long.parseLong(id.substring(4));
+        SEQUENCE.updateAndGet(current -> Math.max(current, value));
     }
 
     @Override

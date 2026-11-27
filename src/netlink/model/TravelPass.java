@@ -26,16 +26,34 @@ public final class TravelPass implements Identifiable {
 
     public TravelPass(String passengerId, PassType type, LocalDateTime validFrom, BigDecimal price)
             throws ValidationException {
-        this.id = "PASS-" + String.format("%06d", SEQUENCE.incrementAndGet());
+        this("PASS-" + String.format("%06d", SEQUENCE.incrementAndGet()), passengerId, type, validFrom,
+                validFrom.plusDays(type == null ? 0 : type.getDurationDays()), price);
+    }
+
+    private TravelPass(String id, String passengerId, PassType type, LocalDateTime validFrom,
+            LocalDateTime validTo, BigDecimal price) throws ValidationException {
+        this.id = id;
         this.passengerId = Validation.requireText(passengerId, "pass passenger id");
         this.type = Validation.requireNonNull(type, "pass type");
         this.validFrom = Validation.requireNonNull(validFrom, "pass valid from");
-        this.validTo = validFrom.plusDays(type.getDurationDays());
+        this.validTo = Validation.requireNonNull(validTo, "pass valid to");
         Validation.requireNonNull(price, "pass price");
         if (price.signum() < 0) {
             throw new ValidationException("pass price must not be negative, got " + price);
         }
         this.price = price.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Restore factory for persistence: keeps the stored id and validity window. */
+    public static TravelPass restore(String id, String passengerId, PassType type, LocalDateTime validFrom,
+            LocalDateTime validTo, BigDecimal price) throws ValidationException {
+        if (id == null || !id.matches("PASS-\\d{6,}")) {
+            throw new ValidationException("invalid pass id " + id);
+        }
+        TravelPass pass = new TravelPass(id, passengerId, type, validFrom, validTo, price);
+        long value = Long.parseLong(id.substring(5));
+        SEQUENCE.updateAndGet(current -> Math.max(current, value));
+        return pass;
     }
 
     @Override

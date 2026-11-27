@@ -1,14 +1,21 @@
-// Role: Verifies Schedule generates the correct number of departures and rejects bad inputs.
-// Inputs: First/last LocalTime and frequency values covering 06:00-22:00 seed windows.
+// Role: Verifies Schedule departure generation and ScheduleService stop-level next departures.
+// Inputs: First/last LocalTime and frequency values plus the seed network's routes and stops.
 // Output: PASS/FAIL cases recorded in TestRunner.
-// Threats: Off-by-one at the last departure, zero frequency looping, missing input validation.
-// Stack: java.time.LocalTime, netlink.exception.ValidationException, netlink.model.Schedule, netlink.test.Assert, netlink.test.TestRunner
+// Threats: Off-by-one at the last departure, zero frequency looping, wrong stop offset, midnight wrap.
+// Stack: java.time.LocalDate, java.time.LocalTime, netlink.exception.ValidationException, netlink.model.Route, netlink.model.Schedule, netlink.model.Stop, netlink.network.NetworkGraph, netlink.persistence.SeedData, netlink.service.ScheduleService, netlink.test.Assert, netlink.test.TestRunner
 package netlink.test;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 import netlink.exception.ValidationException;
+import netlink.model.Route;
 import netlink.model.Schedule;
+import netlink.model.Stop;
+import netlink.network.NetworkGraph;
+import netlink.persistence.SeedData;
+import netlink.service.ScheduleService;
 
 public final class ScheduleTests {
 
@@ -49,6 +56,35 @@ public final class ScheduleTests {
             Assert.assertThrows(ValidationException.class, () -> new Schedule(" ", FIRST, LAST, 15), "blank id");
             Assert.assertThrows(ValidationException.class, () -> new Schedule("R-BAD", null, LAST, 15), "null first");
             Assert.assertThrows(ValidationException.class, () -> new Schedule("R-BAD", FIRST, null, 15), "null last");
+        });
+
+        TestRunner.check("ScheduleService applies each stop's offset travel minutes", () -> {
+            NetworkGraph graph = SeedData.buildNetwork();
+            ScheduleService scheduleService = new ScheduleService();
+            LocalDate date = LocalDate.of(2026, 12, 1);
+
+            Route red = graph.requireRoute("RED");
+            Stop central = graph.requireStop("CENTRAL");
+            Assert.assertEquals(List.of(LocalTime.of(6, 20), LocalTime.of(6, 30), LocalTime.of(6, 40)),
+                    scheduleService.nextDepartures(red, central, date, LocalTime.of(6, 5), 3),
+                    "metro from 06:05");
+            Assert.assertEquals(LocalTime.of(6, 20),
+                    scheduleService.nextDepartures(red, central, date, LocalTime.of(6, 20), 1).get(0),
+                    "from time is inclusive");
+            Assert.assertEquals(0,
+                    scheduleService.nextDepartures(red, central, date, LocalTime.of(22, 21), 3).size(),
+                    "service over");
+            Assert.assertEquals(LocalTime.of(22, 20),
+                    scheduleService.nextDepartures(red, central, date, LocalTime.of(22, 0), 100)
+                            .get(scheduleService.nextDepartures(red, central, date, LocalTime.of(22, 0), 100)
+                                    .size() - 1),
+                    "last metro departure at Central");
+
+            Route bus = graph.requireRoute("BUS101");
+            Stop market = graph.requireStop("MARKET");
+            Assert.assertEquals(List.of(LocalTime.of(6, 8), LocalTime.of(6, 23), LocalTime.of(6, 38)),
+                    scheduleService.nextDepartures(bus, market, date, LocalTime.of(6, 0), 3),
+                    "bus from 06:00");
         });
     }
 }

@@ -103,8 +103,8 @@ public final class JourneyPlanner {
         return candidate;
     }
 
-    /** Travel minutes from the route's first stop to {@code boarding}. */
-    private int offsetMinutes(Route route, Stop boarding) throws InvalidRouteException {
+    /** Travel minutes from the route's first stop to {@code boarding}; shared with ScheduleService. */
+    public static int offsetMinutes(Route route, Stop boarding) throws InvalidRouteException {
         List<Stop> stops = route.getStops();
         List<Segment> segments = route.getSegments();
         int offset = 0;

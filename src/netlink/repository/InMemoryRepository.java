@@ -56,4 +56,9 @@ public class InMemoryRepository<T extends Identifiable> implements Repository<T>
     public int size() {
         return store.size();
     }
+
+    /** Drops every entity; used by DataLoader before a reload. */
+    public void clear() {
+        store.clear();
+    }
 }

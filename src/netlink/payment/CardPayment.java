@@ -23,6 +23,7 @@ public final class CardPayment implements PaymentMethod {
 
     private final String last4;
     private final Clock clock;
+    private final boolean refundOnly;
 
     public CardPayment(String cardNumber, Clock clock) throws ValidationException {
         String digits = normalise(cardNumber);
@@ -37,6 +38,24 @@ public final class CardPayment implements PaymentMethod {
         }
         this.last4 = digits.substring(digits.length() - 4);
         this.clock = clock;
+        this.refundOnly = false;
+    }
+
+    private CardPayment(String last4, Clock clock, boolean refundOnly) throws ValidationException {
+        if (last4 == null || !last4.matches("\\d{4}")) {
+            throw new ValidationException("a restored card needs its last 4 digits");
+        }
+        if (clock == null) {
+            throw new ValidationException("a card payment needs a clock");
+        }
+        this.last4 = last4;
+        this.clock = clock;
+        this.refundOnly = refundOnly;
+    }
+
+    /** Persistence restore: refund-only, since the full number is never stored. */
+    public static CardPayment restore(String last4, Clock clock) throws ValidationException {
+        return new CardPayment(last4, clock, true);
     }
 
     private static String normalise(String cardNumber) throws ValidationException {
@@ -70,6 +89,9 @@ public final class CardPayment implements PaymentMethod {
 
     @Override
     public Transaction pay(BigDecimal amount, Passenger passenger) throws PaymentFailedException {
+        if (refundOnly) {
+            throw new PaymentFailedException("a restored card can only refund; re-enter the card to pay");
+        }
         requireAmount(amount, "card charge amount");
         if (passenger == null) {
             throw new PaymentFailedException("a card charge needs a passenger");

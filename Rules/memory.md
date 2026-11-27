@@ -11,14 +11,14 @@
 | 3 | Dynamic Fare Engine | DONE (green) | 2026-11-27 |
 | 4 | Booking and Cancellation | DONE (green) | 2026-11-27 |
 | 5 | Payments and Travel Passes | DONE (green) | 2026-11-27 |
-| 6 | Persistence and Seed Data | NOT STARTED | |
-| 7 | Console UI, Integration and Polish | NOT STARTED | |
+| 6 | Persistence and Seed Data | DONE (green) | 2026-11-27 |
+| 7 | Console UI, Integration and Polish | DONE (green) | 2026-11-27 |
 
 Status values: `NOT STARTED`, `IN PROGRESS`, `DONE (green)`, `PARTIAL (see notes)`.
 
-**Current phase:** 6
-**Last compiling state:** Phase 5 — 97 .java files compile clean with plain `javac -d out`
-**Test status:** 81/81 cases pass, three consecutive full runs (`java -cp out netlink.test.TestRunner`, exit 0); header audit + line-6 package check clean on all 97 files
+**Current phase:** complete (all 7 phases DONE)
+**Last compiling state:** Phase 7 — 121 .java files compile clean with plain `javac -d out`, and with `javac -Xlint:all` (zero warnings)
+**Test status:** 102/102 cases pass, three consecutive full runs (`java -cp out netlink.test.TestRunner`, exit 0); header audit clean on 121 .java files and 4 scripts; `Main` smoke run exits 0
 
 ## 2. Locked Decisions (do not revisit without Vinay's approval)
 
@@ -65,6 +65,17 @@ Format: `[Phase N] changed X to Y because Z`
 - [Phase 3] `FareCalculator` also exposes `legFare(Leg, PassengerCategory)` and `fareTotal(Journey, PassengerCategory)` so ranking can price without fabricating a Passenger; `fare(Journey, Passenger)` per spec remains the primary API.
 - [Phase 3] `FareStrategyFactory(boolean registerDefaults)` added: a defaulted factory cannot produce an unregistered mode, and this constructor is the seam that makes that failure path testable.
 - [Phase 3] supersedes the Phase 2 note about replacing the estimator: per the Phase 3 prompt the injected `LegCostEstimator` stays the Dijkstra heuristic (distance) and exact fares are used only for final CHEAPEST ranking. Limitation logged in the completion log.
+- [Phase 7] no authentication: selecting a passenger id is enough to act as them (assumption, logged by design).
+- [Phase 7] console output is ASCII only, so money prints as `Rs 10.00` rather than a rupee glyph.
+- [Phase 7] `QuitSignal` is an unchecked exception thrown at EOF; `Menu`'s finally block flushes, `Main` catches it and returns exit code 0.
+- [Phase 7] no ServiceRegistry facade methods were added for the UI; every screen uses the Phase 6 facades plus `PaymentService.savedType/savedUpiId` for display.
+- [Phase 6] routes.csv and vehicles.csv are not persisted: the network is rebuilt from SeedData on every start and vehicle occupancy is rebuilt by re-reserving CONFIRMED tickets. Changing the seed network between runs orphans old tickets, and every orphan is reported in LoadReport.
+- [Phase 6] `ServiceRegistry` is a created object, not a static singleton (deviation for testability): `ServiceRegistry.create(dataDir, clock)` wires and loads.
+- [Phase 6] writes are atomic per file but not across files, so a crash between two writes can leave tickets.csv and ticket_legs.csv out of step.
+- [Phase 6] card numbers are never saved; a saved CARD method is persisted as WALLET, so after a restart that passenger pays by wallet while old card charges remain refundable as REFUND_PENDING.
+- [Phase 6] nothing sets COMPLETED automatically yet; a COMPLETED row reloads as CONFIRMED (no state setter exists).
+- [Phase 6] restore factories and accessors added for persistence: `Ticket.restore`, `Transaction.restore`, `TravelPass.restore`, `CardPayment.restore(last4)` (refund-only pay), `PaymentService.restoreHistory/bindWallets/savedType/savedUpiId`, `Vehicle.reservedSeats`, `InMemoryRepository.clear`, `PassengerService.ensureSequenceAbove`.
+- [Phase 6] `JourneyPlanner.offsetMinutes` is now public static, shared by `ScheduleService`, so the stop-offset rule exists once.
 - [Phase 5] architecture.json's `PassPayment` was replaced by `PassService implements PassCoverage` in `netlink.payment`, because pass coverage is a pricing decision (FareCalculator hook), not a payment instrument.
 - [Phase 5] `Passenger` was edited to hold a `netlink.payment.WalletAccount` (new constructor with an opening balance); Phase 4's constructors still default to a 0.00 wallet.
 - [Phase 5] `PassType` was rewritten with `durationDays`, `price` and `scope` (empty set = all modes); `getValidityDays`/`isMetroOnly` were removed because nothing referenced them.
@@ -127,6 +138,20 @@ Tests: 81/81 pass three runs in a row — wallet invariants and sub-paisa reject
 Notes: PaymentService keeps ONE saved method per passenger, so concurrent bookings by the same passenger share it; passes are time-based only (no ride counting); card numbers are never stored — only last 4 digits survive, and Phase 6 must persist only method type, masked instrument and UPI id; `WalletPayment` resolves refund wallets from the passengers it has charged in this process.
 Remaining: none.
 
+### Phase 6: Persistence and Seed Data (2026-11-27)
+Built: CsvCodec (RFC 4180), FileStore (atomic move, per-path locks, stale temp cleanup), LoadReport, DataSaver, DataLoader, PassengerRepository, PassengerService, VehicleService, ScheduleService, ServiceRegistry, SeedData.seedPassengers, restore factories on Ticket/Transaction/TravelPass/CardPayment, Vehicle.reservedSeats, PersistenceTests, ServiceTests, ScheduleService checks.
+Tests: 96/96 pass three runs in a row — CSV round trip with commas/quotes/spaces/unicode and unbalanced-quote rejection, 20-writer atomic file test, seeding once (P001..P005, 500.00), full round trip with 4 tickets/1 pass/5 transactions/availability 38-300-29 and zero warnings, id resume, cancel after restart (seat 1 reused), refund cap after restart (5.41 fails, 5.40 works, 0.01 fails), card safety scan (no PAN on disk, ****1111 stored, CARD→WALLET after restart, restored refund works), UPI persisted, corrupt rows warned with file:line while valid rows load, file-as-data-path rejected, header-only file clean, 20-thread register/top-up persistence.
+Notes: data files are passengers.csv, tickets.csv, ticket_legs.csv, passes.csv, transactions.csv, each with a header row; money uses toPlainString and times ISO-8601; DataLoader re-reserves CONFIRMED ticket seats and removes a ticket whose seats cannot be re-reserved.
+Remaining: none.
+
+### Phase 7: Console UI, Integration and Polish (2026-11-27)
+Built: ConsoleIO (validated prompts, QuitSignal), QuitSignal, TableFormatter (ASCII, Rs money), Menu, PassengerMenu, SearchMenu, BookingMenu, TicketMenu, PassMenu, Main, scripts/run.sh, scripts/test.sh, scripts/run.bat, scripts/test.bat, README.md, UiTests, EndToEndTests.
+Tests: 102/102 pass three runs in a row — table alignment/ASCII/(none), bad menu input, unknown passenger and stop, invalid date, invalid UPI text, past departure message, no-passenger guard, EOF exit 0 with flushed wallet, card masked in UI and on disk, script headers, and the full demo (top-up 550, Bus 10.00, Metro 54.00, restart at 486, cancel 43.20 to 529.20, double cancel message, P003 DAY pass 400, covered booking 0.00, active pass, third restart zero warnings).
+Notes: `Main` takes the data folder as its first argument (default `data`), prints LoadReport warnings as `Data warning: file:line reason`, and exits 1 only on startup failure; menus guard each action so a NetLinkException is one line and an unexpected RuntimeException prints type and message without a stack trace.
+Remaining: none. Definition of Done in workflows.md section 9 is met item by item.
+
 ## 7. Next Action
 
-Start Phase 6 (Persistence and Seed Data). Add FileStore/CsvCodec/DataLoader/DataSaver over the existing repositories, wrap `InMemoryVehicleRegistry` with VehicleService, and seed the 5 passengers with wallets. Persist transactions as method type + masked instrument (+ UPI id), never a PAN.
+All seven phases are DONE (green). Optional follow-ups if Vinay asks: ride-counted passes, automatic COMPLETED marking after departure, and segment-level seat occupancy. Do not start them unprompted.
+
+Start Phase 7 (Console UI, Integration and Polish). Build ConsoleIO, Menu + sub-menus, TableFormatter, Main over `ServiceRegistry`, plus README and run scripts; the demo flow is register, top-up, search, book, cancel with refund, buy pass, restart with data intact.

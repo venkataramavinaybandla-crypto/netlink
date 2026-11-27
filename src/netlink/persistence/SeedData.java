@@ -1,8 +1,8 @@
-// Role: Builds the seed NetLink network (12 stops, 5 routes, schedules) from context.md section 6.
-// Inputs: Nothing; fixed stop names, route stop orders, kilometre distances and per-mode minutes-per-km.
-// Output: A NetworkGraph with bidirectional segments and daily 06:00-22:00 schedules.
-// Threats: Typos in stop names breaking transfers, wrong minutes-per-km, missing stops, duplicate routes.
-// Stack: java.math.BigDecimal, java.time.LocalTime, java.util.LinkedHashMap, java.util.Map, java.util.List, java.util.Locale, netlink.model.Stop, netlink.model.Segment, netlink.model.Route, netlink.model.Schedule, netlink.model.TransportMode, netlink.network.NetworkGraph, netlink.exception.ValidationException, netlink.exception.InvalidRouteException
+// Role: Builds the seed network (12 stops, 5 routes, schedules) and the 5 seed passengers.
+// Inputs: Nothing; fixed stops, distances, per-mode minutes-per-km, and a PassengerService for seeding.
+// Output: A NetworkGraph with bidirectional segments and daily 06:00-22:00 schedules; 5 passengers with 500.00 wallets.
+// Threats: Typos in stop names breaking transfers, wrong minutes-per-km, reseeding existing passengers, duplicate routes.
+// Stack: java.math.BigDecimal, java.time.LocalTime, java.util.LinkedHashMap, java.util.Map, java.util.List, java.util.Locale, netlink.model.Stop, netlink.model.Segment, netlink.model.Route, netlink.model.Schedule, netlink.model.TransportMode, netlink.model.Passenger, netlink.model.PassengerCategory, netlink.service.PassengerService, netlink.network.NetworkGraph, netlink.exception.ValidationException, netlink.exception.InvalidRouteException
 package netlink.persistence;
 
 import java.math.BigDecimal;
@@ -12,12 +12,15 @@ import java.util.Map;
 
 import netlink.exception.InvalidRouteException;
 import netlink.exception.ValidationException;
+import netlink.model.Passenger;
+import netlink.model.PassengerCategory;
 import netlink.model.Route;
 import netlink.model.Schedule;
 import netlink.model.Segment;
 import netlink.model.Stop;
 import netlink.model.TransportMode;
 import netlink.network.NetworkGraph;
+import netlink.service.PassengerService;
 
 public final class SeedData {
 
@@ -92,5 +95,26 @@ public final class SeedData {
 
     private static int minutes(int distanceKm, int minutesPerKm) {
         return Math.max(1, (int) Math.ceil(distanceKm * (double) minutesPerKm));
+    }
+
+    /**
+     * Seeds the five demo passengers (context.md section 6) only when the caller has confirmed that
+     * passengers.csv does not exist. The service assigns P001..P005 and each wallet starts at 500.00.
+     */
+    public static void seedPassengers(PassengerService passengers) throws ValidationException {
+        if (passengers == null) {
+            throw new ValidationException("seeding needs a passenger service");
+        }
+        seedPassenger(passengers, "Arjun", 28, PassengerCategory.ADULT);
+        seedPassenger(passengers, "Meera", 34, PassengerCategory.ADULT);
+        seedPassenger(passengers, "Kiran", 20, PassengerCategory.STUDENT);
+        seedPassenger(passengers, "Lakshmi", 67, PassengerCategory.SENIOR);
+        seedPassenger(passengers, "Tara", 4, PassengerCategory.CHILD);
+    }
+
+    private static void seedPassenger(PassengerService passengers, String name, int age,
+            PassengerCategory category) throws ValidationException {
+        Passenger passenger = passengers.register(name, age, category);
+        passengers.topUp(passenger.getId(), new BigDecimal("500.00"));
     }
 }

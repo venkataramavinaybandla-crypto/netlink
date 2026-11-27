@@ -1,5 +1,5 @@
 // Role: Abstract base for every bookable vehicle; owns per-departure, thread-safe capacity state.
-// Inputs: id, TransportMode, capacity; reserve(departure, seat) and release(allocation) calls.
+// Inputs: id, TransportMode, capacity; reserve/release/availability calls and reserved-seat inspection.
 // Output: SeatAllocation on success, SeatUnavailableException when full or seat taken, availability counts.
 // Threats: Races causing overbooking, double release corrupting counts, bad seat numbers, unbounded departure map.
 // Stack: java.time.LocalDateTime, java.util.Map, java.util.HashMap, java.util.Set, java.util.Collections, java.util.IdentityHashMap, java.util.Objects, java.util.concurrent.ConcurrentHashMap, netlink.booking.SeatAllocation, netlink.exception.SeatUnavailableException, netlink.exception.ValidationException, netlink.model.contract.Bookable, netlink.model.contract.Identifiable
@@ -126,6 +126,18 @@ public abstract class Vehicle implements Identifiable, Bookable {
             } else {
                 state.counted.remove(allocation);
             }
+        }
+    }
+
+    /** Seats currently held on a departure (empty for capacity-counted modes). */
+    public Set<Integer> reservedSeats(LocalDateTime departure) {
+        Objects.requireNonNull(departure, "departure");
+        DepartureState state = departures.get(departure);
+        if (state == null) {
+            return Set.of();
+        }
+        synchronized (state) {
+            return Set.copyOf(state.seats.keySet());
         }
     }
 

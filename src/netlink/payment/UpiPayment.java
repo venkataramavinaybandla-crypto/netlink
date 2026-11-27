@@ -36,6 +36,10 @@ public final class UpiPayment implements PaymentMethod {
         this.clock = clock;
     }
 
+    public String getUpiId() {
+        return upiId;
+    }
+
     @Override
     public Transaction pay(BigDecimal amount, Passenger passenger) throws PaymentFailedException {
         requireAmount(amount, "UPI charge amount");
