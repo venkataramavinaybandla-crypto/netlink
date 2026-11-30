@@ -1,3 +1,38 @@
+<p align="center">
+  <img src="assets/logo.png" alt="NetLink logo" width="222">
+</p>
+
+<p align="center">
+  <img src="assets/netlink-title.svg" alt="NETLINK" width="520">
+</p>
+
+<p align="center">
+  <b>One platform for buses, metro and trams.</b><br>
+  Search routes, book tickets, pay digitally and manage passes. Pure Java, zero dependencies.
+</p>
+
+---
+
+## How it fits together
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="NetLink architecture" width="100%">
+</p>
+
+## What happens when you book
+
+<p align="center">
+  <img src="assets/booking-flow.svg" alt="NetLink booking flow" width="100%">
+</p>
+
+## The demo network
+
+<p align="center">
+  <img src="assets/network.svg" alt="NetLink demo network" width="100%">
+</p>
+
+---
+
 # NetLink
 
 NetLink is the CityConnect public transport platform: a console application, written in pure Java 17
