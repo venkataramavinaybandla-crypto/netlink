@@ -13,32 +13,16 @@
 
 ---
 
-## How it fits together
-
-<p align="center">
-  <img src="assets/architecture.svg" alt="NetLink architecture" width="100%">
-</p>
-
-## What happens when you book
-
-<p align="center">
-  <img src="assets/booking-flow.svg" alt="NetLink booking flow" width="100%">
-</p>
-
-## The demo network
-
-<p align="center">
-  <img src="assets/network.svg" alt="NetLink demo network" width="100%">
-</p>
-
----
-
 # NetLink
 
 NetLink is the CityConnect public transport platform: a console application, written in pure Java 17
 with only the standard library, that lets a passenger search routes across Bus, Metro and Tram,
 price and book tickets, cancel with a refund, pay from a wallet, UPI or card, and buy travel passes.
 Data is stored as CSV files in a data folder, so state survives a restart.
+
+The diagram below shows the demo transit network across Bus, Metro and Tram routes.
+
+<p align="center"><img src="assets/network.svg" alt="NetLink demo network" width="100%"></p>
 
 ## Requirements
 
@@ -106,6 +90,10 @@ scripts/                run and test scripts
 
 ## Design patterns
 
+The diagram below shows how the UI, services, repositories and persistence layers connect.
+
+<p align="center"><img src="assets/architecture.svg" alt="NetLink architecture" width="100%"></p>
+
 | Pattern | Where | Why |
 |---|---|---|
 | Strategy | `FareStrategy` (Bus/Metro/Tram), `BookingPolicy`, `CancellationPolicy`, `PaymentMethod` | Per-mode rules are separate classes chosen at runtime; no `if (mode == ...)` chains in services |
@@ -117,6 +105,10 @@ scripts/                run and test scripts
 | Singleton-ish | `InMemoryVehicleRegistry` via `ServiceRegistry` | One vehicle per route is created and shared; the registry itself is injected, not global |
 
 ## Rules at a glance
+
+The diagram below traces the booking, payment, cancellation and pass flow.
+
+<p align="center"><img src="assets/booking-flow.svg" alt="NetLink booking flow" width="100%"></p>
 
 **Fares**: Bus first 5 km 10.00 then 2.00 per additional km (rounded up); Metro slabs 10/20/30/40/50
 for 0-2, 2-5, 5-12, 12-21 and above 21 km; Tram flat 15.00.
